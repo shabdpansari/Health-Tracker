@@ -1,0 +1,368 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"/>
+<meta name="mobile-web-app-capable" content="yes"/>
+<meta name="apple-mobile-web-app-capable" content="yes"/>
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"/>
+<meta name="apple-mobile-web-app-title" content="BodyLog"/>
+<title>BodyLog</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"/>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600;700&display=swap" rel="stylesheet"/>
+<style>
+  *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent;}
+  body{background:#0B0E17;min-height:100vh;font-family:'Inter',sans-serif;overscroll-behavior:none;}
+  input,button{font-family:'Inter',sans-serif;}
+  input[type=number]::-webkit-inner-spin-button{-webkit-appearance:none;}
+  input:focus{border-color:#3B82F6!important;outline:none;}
+  ::-webkit-scrollbar{width:4px;}
+  ::-webkit-scrollbar-track{background:#0B0E17;}
+  ::-webkit-scrollbar-thumb{background:#1E2D45;border-radius:4px;}
+  .mono{font-family:'JetBrains Mono',monospace;}
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+<script>
+const{useState,useEffect,createElement:h}=React;
+
+// ── STORAGE (localStorage) ───────────────────────────────────────────────────
+const EKEY="bodylog:entries", PKEY="bodylog:profile";
+function loadEntries(){try{const r=localStorage.getItem(EKEY);return r?JSON.parse(r):{};}catch{return {};}}
+function saveEntries(e){try{localStorage.setItem(EKEY,JSON.stringify(e));}catch{}}
+function loadProfile(){try{const r=localStorage.getItem(PKEY);return r?JSON.parse(r):null;}catch{return null;}}
+function saveProfile(p){try{localStorage.setItem(PKEY,JSON.stringify(p));}catch{}}
+
+// ── FORMULAS ─────────────────────────────────────────────────────────────────
+function paceToMET(k){if(k<3)return 2.0;if(k<4)return 2.8;if(k<5)return 3.5;if(k<6)return 4.3;return 5.0;}
+function calcWalkCal(wkg,steps,kmh){
+  if(!steps||!kmh)return 0;
+  const dist=steps*0.00075,dur=dist/kmh,met=paceToMET(kmh);
+  return Math.round(met*wkg*dur*0.7);
+}
+function exCal(x){if(x==="light")return 100;if(x==="moderate")return 200;if(x==="intense")return 300;return 0;}
+
+// ── UTILS ────────────────────────────────────────────────────────────────────
+function todayStr(){return new Date().toISOString().split("T")[0];}
+function fmtDate(s){const[y,m,d]=s.split("-");const mn=["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];return`${mn[parseInt(m)-1]} ${parseInt(d)}, ${y}`;}
+
+// ── STYLES ───────────────────────────────────────────────────────────────────
+const inp={width:"100%",padding:"11px 14px",borderRadius:10,border:"1px solid #1E2D45",background:"#0B0E17",color:"#F1F5F9",fontSize:14,outline:"none",boxSizing:"border-box"};
+const card={background:"#0F1520",border:"1px solid #1E2D45",borderRadius:14,padding:18};
+
+// ── COMPONENTS ───────────────────────────────────────────────────────────────
+function Field({label,children}){
+  return h("div",null,
+    h("label",{style:{fontSize:12,color:"#64748B",fontWeight:600,letterSpacing:"0.05em",textTransform:"uppercase",display:"block",marginBottom:6}},label),
+    children
+  );
+}
+
+function Ring({value,max,color,size=110,sw=9,label,sublabel}){
+  const r=(size-sw*2)/2,circ=2*Math.PI*r,pct=Math.min(Math.max(value/(max||1),0),1),dash=pct*circ;
+  return h("div",{style:{display:"flex",flexDirection:"column",alignItems:"center",gap:6}},
+    h("div",{style:{position:"relative",width:size,height:size}},
+      h("svg",{width:size,height:size,style:{transform:"rotate(-90deg)"}},
+        h("circle",{cx:size/2,cy:size/2,r,fill:"none",stroke:"#1E2433",strokeWidth:sw}),
+        h("circle",{cx:size/2,cy:size/2,r,fill:"none",stroke:color,strokeWidth:sw,strokeDasharray:`${dash} ${circ}`,strokeLinecap:"round",style:{transition:"stroke-dasharray 0.6s cubic-bezier(.4,0,.2,1)"}})
+      ),
+      h("div",{style:{position:"absolute",inset:0,display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center"}},
+        h("span",{className:"mono",style:{fontSize:18,fontWeight:700,color:"#F1F5F9",lineHeight:1}},value),
+        h("span",{style:{fontSize:10,color:"#64748B",marginTop:2}},sublabel)
+      )
+    ),
+    h("span",{style:{fontSize:12,color:"#94A3B8",fontWeight:500}},label)
+  );
+}
+
+// ── PROFILE SETUP ────────────────────────────────────────────────────────────
+function ProfileSetup({onSave}){
+  const[form,setForm]=useState({name:"",heightCm:"",weightKg:""});
+  const set=(k,v)=>setForm(f=>({...f,[k]:v}));
+  return h("div",{style:{minHeight:"100vh",background:"#0B0E17",display:"flex",alignItems:"center",justifyContent:"center",padding:24}},
+    h("div",{style:{width:"100%",maxWidth:420,background:"#0F1520",border:"1px solid #1E2D45",borderRadius:20,padding:36}},
+      h("div",{style:{marginBottom:28}},
+        h("div",{style:{fontSize:11,color:"#3B82F6",letterSpacing:"0.15em",fontWeight:700,textTransform:"uppercase",marginBottom:8}},"Welcome"),
+        h("h1",{style:{fontSize:26,fontWeight:800,color:"#F1F5F9",lineHeight:1.2}},"Set up your profile"),
+        h("p",{style:{fontSize:13,color:"#64748B",marginTop:8}},"Data stored privately on your device.")
+      ),
+      h("div",{style:{display:"flex",flexDirection:"column",gap:16}},
+        h(Field,{label:"Your name"},h("input",{value:form.name,onChange:e=>set("name",e.target.value),placeholder:"e.g. Alex",style:inp})),
+        h(Field,{label:"Height (cm)"},h("input",{value:form.heightCm,onChange:e=>set("heightCm",e.target.value),type:"number",placeholder:"e.g. 175",style:inp})),
+        h(Field,{label:"Current weight (kg)"},h("input",{value:form.weightKg,onChange:e=>set("weightKg",e.target.value),type:"number",step:"0.1",placeholder:"e.g. 82.5",style:inp}))
+      ),
+      h("button",{onClick:()=>{if(form.name&&form.heightCm)onSave(form);},style:{marginTop:24,width:"100%",padding:"13px 0",borderRadius:12,border:"none",background:"linear-gradient(135deg,#3B82F6,#2563EB)",color:"#fff",fontWeight:700,fontSize:15,cursor:"pointer",boxShadow:"0 4px 20px rgba(59,130,246,0.3)"}},"Start Tracking →")
+    )
+  );
+}
+
+// ── LOG FORM ─────────────────────────────────────────────────────────────────
+function LogForm({profile,existing,onSave,onCancel}){
+  const[form,setForm]=useState({
+    weight:existing?.weight??"",calories:existing?.calories??"",protein:existing?.protein??"",
+    steps:existing?.steps??"",paceKmh:existing?.paceKmh??"",exercise:existing?.exercise??"none",
+    date:existing?.date??todayStr()
+  });
+  const set=(k,v)=>setForm(f=>({...f,[k]:v}));
+  const wkg=parseFloat(form.weight)||parseFloat(profile.weightKg)||75;
+  const steps=parseInt(form.steps)||0;
+  const pkmh=parseFloat(form.paceKmh)||0;
+  const wCal=calcWalkCal(wkg,steps,pkmh);
+  const eCal=exCal(form.exercise);
+  const burned=wCal+eCal;
+  const intake=parseInt(form.calories)||0;
+  const deficit=burned-intake;
+  const showPrev=steps>0||form.exercise!=="none";
+
+  const doSave=()=>{
+    if(!form.weight||!form.calories||!form.protein)return;
+    onSave({...form,weight:parseFloat(form.weight),calories:parseInt(form.calories),protein:parseInt(form.protein),
+      steps,paceKmh:pkmh,walkCalories:wCal,exerciseCalories:eCal,totalBurned:burned,deficit});
+  };
+
+  const paceHints=[
+    {k:"none",l:"None"},
+    {k:"light",l:"Light",s:"100 kcal"},
+    {k:"moderate",l:"Moderate",s:"200 kcal"},
+    {k:"intense",l:"Intense",s:"300 kcal"}
+  ];
+
+  return h("div",{style:{...card,padding:24}},
+    h("div",{style:{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:20}},
+      h("div",null,
+        h("div",{style:{fontSize:11,color:"#3B82F6",letterSpacing:"0.15em",fontWeight:700,textTransform:"uppercase"}},"Log Entry"),
+        h("div",{style:{fontSize:17,fontWeight:700,color:"#F1F5F9",marginTop:2}},fmtDate(form.date))
+      ),
+      h("input",{type:"date",value:form.date,onChange:e=>set("date",e.target.value),style:{...inp,width:"auto",fontSize:12,padding:"7px 10px",color:"#94A3B8"}})
+    ),
+    h("div",{style:{display:"flex",flexDirection:"column",gap:14}},
+      h("div",{style:{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12}},
+        h(Field,{label:"Morning weight (kg)"},h("input",{value:form.weight,onChange:e=>set("weight",e.target.value),type:"number",step:"0.1",placeholder:"e.g. 82.4",style:inp})),
+        h(Field,{label:"Calories eaten (kcal)"},h("input",{value:form.calories,onChange:e=>set("calories",e.target.value),type:"number",placeholder:"e.g. 1800",style:inp})),
+        h(Field,{label:"Protein (grams)"},h("input",{value:form.protein,onChange:e=>set("protein",e.target.value),type:"number",placeholder:"e.g. 140",style:inp})),
+        h(Field,{label:"Steps walked"},h("input",{value:form.steps,onChange:e=>set("steps",e.target.value),type:"number",placeholder:"e.g. 8000",style:inp}))
+      ),
+      h(Field,{label:"Walking pace (km/hr)"},
+        h("input",{value:form.paceKmh,onChange:e=>set("paceKmh",e.target.value),type:"number",step:"0.5",placeholder:"e.g. 4.5",style:inp}),
+        h("div",{style:{fontSize:11,color:"#475569",marginTop:5}},"Slow ≈ 2–3 · Moderate ≈ 3–5 · Brisk ≈ 5–6 · Fast ≈ 6+")
+      ),
+      h(Field,{label:"Exercise today"},
+        h("div",{style:{display:"flex",gap:8}},
+          paceHints.map(({k,l,s})=>h("button",{key:k,onClick:()=>set("exercise",k),style:{
+            flex:1,padding:"9px 4px",borderRadius:10,border:"1px solid",
+            borderColor:form.exercise===k?"#10B981":"#1E2D45",
+            background:form.exercise===k?"rgba(16,185,129,0.10)":"transparent",
+            color:form.exercise===k?"#6EE7B7":"#64748B",
+            fontWeight:600,fontSize:11,cursor:"pointer",display:"flex",flexDirection:"column",alignItems:"center",gap:2
+          }},l,s?h("span",{style:{fontWeight:400,fontSize:10,opacity:0.7}},s):null))
+        )
+      )
+    ),
+    showPrev?h("div",{style:{marginTop:16,background:"#0B0E17",borderRadius:12,padding:16,border:"1px solid #1E2D45"}},
+      h("div",{style:{fontSize:11,color:"#64748B",letterSpacing:"0.1em",textTransform:"uppercase",marginBottom:10}},"Burn estimate"),
+      h("div",{style:{display:"flex",gap:20,flexWrap:"wrap"}},
+        h("div",null,h("div",{className:"mono",style:{fontSize:18,fontWeight:700,color:"#3B82F6"}},`${wCal} kcal`),h("div",{style:{fontSize:11,color:"#64748B"}},"Walking (−30%)")),
+        h("div",null,h("div",{className:"mono",style:{fontSize:18,fontWeight:700,color:"#10B981"}},`${eCal} kcal`),h("div",{style:{fontSize:11,color:"#64748B"}},"Exercise")),
+        h("div",null,h("div",{className:"mono",style:{fontSize:18,fontWeight:700,color:"#F59E0B"}},`${burned} kcal`),h("div",{style:{fontSize:11,color:"#64748B"}},"Total burned")),
+        intake?h("div",null,h("div",{className:"mono",style:{fontSize:18,fontWeight:700,color:deficit>=0?"#10B981":"#EF4444"}},`${Math.abs(deficit)} kcal`),h("div",{style:{fontSize:11,color:"#64748B"}},deficit>=0?"Net deficit":"Net surplus")):null
+      )
+    ):null,
+    h("div",{style:{display:"flex",gap:10,marginTop:20}},
+      onCancel?h("button",{onClick:onCancel,style:{flex:1,padding:"12px 0",borderRadius:12,border:"1px solid #1E2D45",background:"transparent",color:"#64748B",fontWeight:600,fontSize:14,cursor:"pointer"}},"Cancel"):null,
+      h("button",{onClick:doSave,style:{flex:2,padding:"13px 0",borderRadius:12,border:"none",background:"linear-gradient(135deg,#3B82F6,#2563EB)",color:"#fff",fontWeight:700,fontSize:15,cursor:"pointer",boxShadow:"0 4px 20px rgba(59,130,246,0.3)"}},"Save Log")
+    )
+  );
+}
+
+// ── DASHBOARD ────────────────────────────────────────────────────────────────
+function Dashboard({entries,profile}){
+  const today=todayStr(),entry=entries[today];
+  const proteinGoal=Math.round(parseFloat(profile.heightCm||170)*0.5);
+  if(!entry)return h("div",{style:{...card,padding:32,textAlign:"center"}},
+    h("div",{style:{fontSize:38,marginBottom:10}},"☀️"),
+    h("div",{style:{fontSize:17,fontWeight:700,color:"#F1F5F9"}},`Good morning, ${profile.name}!`),
+    h("div",{style:{fontSize:13,color:"#64748B",marginTop:6}},"No entry logged for today yet.")
+  );
+  const calMax=Math.max(entry.calories,2500),burnMax=Math.max(entry.totalBurned||0,600);
+  return h("div",{style:{display:"flex",flexDirection:"column",gap:14}},
+    h("div",{style:card},
+      h("div",{style:{fontSize:11,color:"#64748B",letterSpacing:"0.1em",textTransform:"uppercase",marginBottom:4}},`Today · ${fmtDate(today)}`),
+      h("div",{style:{display:"flex",alignItems:"baseline",gap:6}},
+        h("span",{className:"mono",style:{fontSize:38,fontWeight:700,color:"#F1F5F9"}},entry.weight),
+        h("span",{style:{fontSize:16,color:"#64748B"}}," kg")
+      )
+    ),
+    h("div",{style:{...card,display:"flex",justifyContent:"space-around",padding:"22px 12px"}},
+      h(Ring,{value:entry.calories,max:calMax,color:"#F59E0B",label:"Eaten",sublabel:"kcal"}),
+      h(Ring,{value:entry.protein,max:proteinGoal,color:"#A78BFA",label:"Protein",sublabel:"grams"}),
+      h(Ring,{value:entry.totalBurned||0,max:burnMax,color:"#10B981",label:"Burned",sublabel:"kcal"})
+    ),
+    h("div",{style:{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12}},
+      h("div",{style:{...card,border:`1px solid ${entry.deficit>=0?"rgba(16,185,129,0.3)":"rgba(239,68,68,0.25)"}`}},
+        h("div",{style:{fontSize:10,color:"#64748B",textTransform:"uppercase",letterSpacing:"0.08em"}},entry.deficit>=0?"Net deficit":"Net surplus"),
+        h("div",{className:"mono",style:{fontSize:28,fontWeight:700,color:entry.deficit>=0?"#10B981":"#EF4444",marginTop:6}},Math.abs(entry.deficit)),
+        h("div",{style:{fontSize:11,color:"#64748B"}},"kcal")
+      ),
+      h("div",{style:card},
+        h("div",{style:{fontSize:10,color:"#64748B",textTransform:"uppercase",letterSpacing:"0.08em"}},"Steps"),
+        h("div",{className:"mono",style:{fontSize:28,fontWeight:700,color:"#38BDF8",marginTop:6}},(entry.steps||0).toLocaleString()),
+        h("div",{style:{fontSize:11,color:"#64748B"}},entry.paceKmh?`@ ${entry.paceKmh} km/hr`:"steps")
+      )
+    )
+  );
+}
+
+// ── HISTORY ──────────────────────────────────────────────────────────────────
+function HistoryView({entries,onEdit}){
+  const sorted=Object.entries(entries).sort((a,b)=>b[0].localeCompare(a[0]));
+  if(!sorted.length)return h("div",{style:{textAlign:"center",padding:"60px 20px"}},
+    h("div",{style:{fontSize:40,marginBottom:12}},"📋"),
+    h("div",{style:{fontSize:16,fontWeight:600,color:"#64748B"}},"No entries yet")
+  );
+  return h("div",{style:{display:"flex",flexDirection:"column",gap:10}},
+    sorted.map(([date,entry])=>h("div",{key:date,onClick:()=>onEdit(date),style:{...card,cursor:"pointer"}},
+      h("div",{style:{display:"flex",justifyContent:"space-between",alignItems:"flex-start",marginBottom:10}},
+        h("div",null,
+          h("div",{style:{fontSize:14,fontWeight:700,color:"#F1F5F9"}},fmtDate(date)),
+          h("div",{style:{fontSize:12,marginTop:2,color:entry.deficit>=0?"#10B981":"#EF4444"}},
+            entry.deficit>=0?`↓ ${entry.deficit} kcal deficit`:`↑ ${Math.abs(entry.deficit)} kcal surplus`)
+        ),
+        h("div",{style:{textAlign:"right"}},
+          h("span",{className:"mono",style:{fontSize:22,fontWeight:700,color:"#F1F5F9"}},entry.weight),
+          h("span",{style:{fontSize:12,color:"#64748B"}}," kg")
+        )
+      ),
+      h("div",{style:{display:"flex",gap:14,flexWrap:"wrap"}},
+        [["🔥","Eaten",`${entry.calories} kcal`],["💪","Protein",`${entry.protein}g`],["👟","Steps",(entry.steps||0).toLocaleString()],["⚡","Burned",`${entry.totalBurned||0} kcal`]]
+          .map(([icon,label,value])=>h("div",{key:label,style:{display:"flex",alignItems:"center",gap:5}},
+            h("span",{style:{fontSize:13}},icon),
+            h("div",null,
+              h("div",{className:"mono",style:{fontSize:13,fontWeight:600,color:"#CBD5E1"}},value),
+              h("div",{style:{fontSize:10,color:"#475569"}},label)
+            )
+          ))
+      )
+    ))
+  );
+}
+
+// ── TRENDS ───────────────────────────────────────────────────────────────────
+function TrendsView({entries,profile}){
+  const sorted=Object.entries(entries).sort((a,b)=>a[0].localeCompare(b[0]));
+  if(sorted.length<2)return h("div",{style:{textAlign:"center",padding:"60px 20px"}},
+    h("div",{style:{fontSize:40,marginBottom:12}},"📈"),
+    h("div",{style:{fontSize:16,fontWeight:600,color:"#64748B"}},"Log 2+ days to see trends")
+  );
+  const weights=sorted.map(([,e])=>e.weight);
+  const first=weights[0],last=weights[weights.length-1];
+  const totalChange=(last-first).toFixed(1);
+  const n=sorted.length;
+  const avgDef=Math.round(sorted.reduce((s,[,e])=>s+(e.deficit||0),0)/n);
+  const avgProt=Math.round(sorted.reduce((s,[,e])=>s+(e.protein||0),0)/n);
+  const avgCal=Math.round(sorted.reduce((s,[,e])=>s+(e.calories||0),0)/n);
+  const totSteps=sorted.reduce((s,[,e])=>s+(e.steps||0),0);
+  const totDef=sorted.reduce((s,[,e])=>s+(e.deficit||0),0);
+  const kgLost=(totDef/7700).toFixed(2);
+  const minW=Math.min(...weights),maxW=Math.max(...weights),range=maxW-minW||0.5;
+  const W=300,H=64;
+  const pts=weights.map((w,i)=>{const x=(i/(weights.length-1))*W,y=H-((w-minW)/range)*(H-8)-4;return`${x},${y}`;}).join(" ");
+  const stats=[
+    ["🎯","Avg daily deficit",`${avgDef} kcal`,"#10B981"],
+    ["💪","Avg protein / day",`${avgProt}g`,"#A78BFA"],
+    ["🍽️","Avg calories eaten",`${avgCal} kcal`,"#F59E0B"],
+    ["👟","Total steps",totSteps.toLocaleString(),"#38BDF8"],
+    ["📅","Days logged",n,"#3B82F6"],
+    ["📉","Fat loss (est.)",`${kgLost} kg`,"#10B981"],
+  ];
+  return h("div",{style:{display:"flex",flexDirection:"column",gap:14}},
+    h("div",{style:card},
+      h("div",{style:{fontSize:11,color:"#64748B",letterSpacing:"0.1em",textTransform:"uppercase",marginBottom:4}},"Weight trend"),
+      h("div",{style:{display:"flex",alignItems:"baseline",gap:10,marginBottom:14}},
+        h("span",{className:"mono",style:{fontSize:30,fontWeight:700,color:"#F1F5F9"}},`${last} kg`),
+        h("span",{style:{fontSize:14,fontWeight:600,color:parseFloat(totalChange)<0?"#10B981":"#EF4444"}},
+          `${parseFloat(totalChange)<0?"▼":"▲"} ${Math.abs(totalChange)} kg total`)
+      ),
+      h("svg",{viewBox:`0 0 ${W} ${H}`,style:{width:"100%",height:H,overflow:"visible"}},
+        h("defs",null,h("linearGradient",{id:"wg",x1:"0",y1:"0",x2:"0",y2:"1"},
+          h("stop",{offset:"0%",stopColor:"#3B82F6",stopOpacity:"0.25"}),
+          h("stop",{offset:"100%",stopColor:"#3B82F6",stopOpacity:"0"})
+        )),
+        h("polygon",{points:`0,${H} ${pts} ${W},${H}`,fill:"url(#wg)"}),
+        h("polyline",{points:pts,fill:"none",stroke:"#3B82F6",strokeWidth:"2.5",strokeLinecap:"round",strokeLinejoin:"round"}),
+        weights.map((w,i)=>{const x=(i/(weights.length-1))*W,y=H-((w-minW)/range)*(H-8)-4;return h("circle",{key:i,cx:x,cy:y,r:"4",fill:"#3B82F6",stroke:"#0F1520",strokeWidth:"2"});})
+      ),
+      h("div",{style:{display:"flex",justifyContent:"space-between",marginTop:6}},
+        h("span",{style:{fontSize:11,color:"#475569"}},fmtDate(sorted[0][0])),
+        h("span",{style:{fontSize:11,color:"#475569"}},fmtDate(sorted[sorted.length-1][0]))
+      )
+    ),
+    h("div",{style:{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12}},
+      stats.map(([icon,label,value,color])=>h("div",{key:label,style:{...card,borderRadius:12,padding:16}},
+        h("div",{style:{fontSize:20,marginBottom:6}},icon),
+        h("div",{className:"mono",style:{fontSize:18,fontWeight:700,color}},value),
+        h("div",{style:{fontSize:11,color:"#64748B",marginTop:3}},label)
+      ))
+    )
+  );
+}
+
+// ── ROOT ─────────────────────────────────────────────────────────────────────
+function App(){
+  const[profile,setProfile]=useState(null);
+  const[entries,setEntries]=useState({});
+  const[tab,setTab]=useState("today");
+  const[editDate,setEditDate]=useState(null);
+  const[ready,setReady]=useState(false);
+
+  useEffect(()=>{setProfile(loadProfile());setEntries(loadEntries());setReady(true);},[]);
+
+  const saveProf=p=>{saveProfile(p);setProfile(p);};
+  const saveEntry=entry=>{
+    const updated={...entries,[entry.date]:entry};
+    setEntries(updated);saveEntries(updated);
+    setEditDate(null);setTab("today");
+  };
+
+  if(!ready)return h("div",{style:{minHeight:"100vh",background:"#0B0E17",display:"flex",alignItems:"center",justifyContent:"center"}},
+    h("div",{style:{color:"#475569",fontSize:14}},"Loading…")
+  );
+  if(!profile)return h(ProfileSetup,{onSave:saveProf});
+
+  const tabs=[{k:"today",l:"Today",i:"☀️"},{k:"log",l:"Log",i:"✏️"},{k:"history",l:"History",i:"📋"},{k:"trends",l:"Trends",i:"📈"}];
+
+  return h("div",{style:{minHeight:"100vh",background:"#0B0E17"}},
+    // Header
+    h("div",{style:{background:"#0F1520",borderBottom:"1px solid #1E2D45",padding:"14px 20px",display:"flex",alignItems:"center",justifyContent:"space-between",position:"sticky",top:0,zIndex:10}},
+      h("div",null,
+        h("div",{className:"mono",style:{fontSize:18,fontWeight:700,color:"#F1F5F9",letterSpacing:"-0.03em"}},
+          "BODY",h("span",{style:{color:"#3B82F6"}},"LOG")),
+        h("div",{style:{fontSize:11,color:"#475569"}},`${profile.name}'s tracker`)
+      ),
+      h("button",{onClick:()=>{setEditDate(null);setTab("log");},style:{padding:"8px 16px",borderRadius:10,border:"none",background:"linear-gradient(135deg,#3B82F6,#2563EB)",color:"#fff",fontWeight:700,fontSize:13,cursor:"pointer"}},"+ Log Day")
+    ),
+    // Tab bar
+    h("div",{style:{display:"flex",background:"#0F1520",borderBottom:"1px solid #1E2D45"}},
+      tabs.map(t=>h("button",{key:t.k,onClick:()=>{setTab(t.k);if(t.k!=="log")setEditDate(null);},style:{
+        flex:1,padding:"11px 4px",border:"none",borderBottom:`2px solid ${tab===t.k?"#3B82F6":"transparent"}`,
+        background:"transparent",color:tab===t.k?"#93C5FD":"#64748B",fontWeight:600,fontSize:12,cursor:"pointer",
+        display:"flex",flexDirection:"column",alignItems:"center",gap:2
+      }},h("span",null,t.i),h("span",null,t.l)))
+    ),
+    // Content
+    h("div",{style:{padding:"18px 16px",maxWidth:560,margin:"0 auto"}},
+      tab==="today"&&h(Dashboard,{entries,profile}),
+      tab==="log"&&h(LogForm,{profile,existing:editDate?entries[editDate]:null,onSave:saveEntry,
+        onCancel:editDate?()=>{setEditDate(null);setTab("history");}:undefined}),
+      tab==="history"&&h(HistoryView,{entries,profile,onEdit:d=>{setEditDate(d);setTab("log");}}),
+      tab==="trends"&&h(TrendsView,{entries,profile})
+    )
+  );
+}
+
+ReactDOM.createRoot(document.getElementById("root")).render(h(App,null));
+</script>
+</body>
+</html>
